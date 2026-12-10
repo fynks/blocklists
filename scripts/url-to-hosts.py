@@ -49,7 +49,8 @@ SKIP_SUBDOMAIN_BASES = [
     "rekhtastaticcdn.pc.cdn.bitgravity.com",
     "m.stripe.com", 
     "counter.dev", 
-    "app.ahrefs.com"
+    "app.ahrefs.com",
+    "w.hcaptcha.com"
 ]
 
 # Bare domain: labels of alnum/hyphen, no leading/trailing hyphen per label.
