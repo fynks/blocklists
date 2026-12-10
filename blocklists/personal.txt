@@ -1,12 +1,11 @@
 # Title: Personal Blocklist (Hosts Format)
 # Description: Domains blocked based on personal preferences
 # Total unique domains: 1452
-# Generated at: 25-11-2026
+# Generated at: 10-12-2026
 #
 # Hosts file format: 0.0.0.0 example.com
 
 0.0.0.0 0.datadog.pool.ntp.org
-0.0.0.0 0fb10e1233e5.w.hcaptcha.com
 0.0.0.0 11-c3.bigdata.ctc.neo.xiaomi.com
 0.0.0.0 13453765871837679316.googlegroups.com
 0.0.0.0 1383.ase.aidcgroup.net
@@ -18,7 +17,6 @@
 0.0.0.0 3rdupgrade.pandora.xiaomi.com
 0.0.0.0 4821.ase.aidcgroup.net
 0.0.0.0 4.afs.googleadservices.com
-0.0.0.0 4c3e89021b49.w.hcaptcha.com
 0.0.0.0 4egr6tu45c3liqkgnfli5mwjdvdkgk6e5zvr2lfy61834295e0fc94ceam1.e.aa.online-metrix.net
 0.0.0.0 4egr6tu4dhsjus23evggpke6rfrcj5nnsxam6qys681f6c475b5bebbfam1.e.aa.online-metrix.net
 0.0.0.0 4egr6tu4dv3xeynxkfscy6qb47cyyfuluj2ovxsmabe4c1c134dd76cdam1.e.aa.online-metrix.net
@@ -161,6 +159,7 @@
 0.0.0.0 analytics.githubassets.com
 0.0.0.0 analytics.google.com
 0.0.0.0 analytics.lucide.dev
+0.0.0.0 analytics.morphe-patches.software
 0.0.0.0 analytics.picsart.com
 0.0.0.0 analytics.pinterest.com
 0.0.0.0 analytics.pointdrive.linkedin.com
@@ -225,6 +224,7 @@
 0.0.0.0 api.mixpanel.com
 0.0.0.0 api.mouseflow.com
 0.0.0.0 api.muc.intl.miui.com
+0.0.0.0 api.mxtoolbox.com
 0.0.0.0 api.newsfeed.intl.miui.com
 0.0.0.0 api.oaistatsig.com
 0.0.0.0 api.onesignal.com
@@ -297,13 +297,10 @@
 0.0.0.0 awssgp0-files.fds.api.xiaomi.com
 0.0.0.0 awsusor0-cdn.fds-ssl.api.xiaomi.com
 0.0.0.0 b2b6d102cb7a4898bc54a3b73e31b759.safeframe.googlesyndication.com
-0.0.0.0 b58180f82587.w.hcaptcha.com
-0.0.0.0 b992c1a02ac9.w.hcaptcha.com
 0.0.0.0 bam-cell.nr-data.net
 0.0.0.0 bam.nr-data.net
 0.0.0.0 banner.appsflyer.com
 0.0.0.0 bat.bing.com
-0.0.0.0 bba767c15348.w.hcaptcha.com
 0.0.0.0 beacons2.gvt2.com
 0.0.0.0 beacons3.gvt2.com
 0.0.0.0 beacons4.gvt2.com
@@ -314,6 +311,7 @@
 0.0.0.0 beacon-v2.helpscout.net
 0.0.0.0 beyondwickedmapping.org
 0.0.0.0 bf99042ofw.bf.dynatrace.com
+0.0.0.0 b.flaviocopes.com
 0.0.0.0 bgp.data.game.xiaomi.com
 0.0.0.0 bgp.fe01.c3.xiaomi.com
 0.0.0.0 bgp.tv.pandora.xiaomi.com
@@ -347,8 +345,8 @@
 0.0.0.0 c3.api.xmpush.xiaomi.com
 0.0.0.0 c3-bgp.pandora.xiaomi.com
 0.0.0.0 c3mini.pandora.xiaomi.com
-0.0.0.0 c481f3348728.w.hcaptcha.com
 0.0.0.0 cache.pythia.futureplc.com
+0.0.0.0 caitoasece.com
 0.0.0.0 callback.xmpush.xiaomi.com
 0.0.0.0 c.amazon-adsystem.com
 0.0.0.0 careers.hotjar.com
@@ -469,7 +467,9 @@
 0.0.0.0 cupid.ad.xiaomi.com
 0.0.0.0 cupid.ptqy.gitv.tv
 0.0.0.0 customer.io
-0.0.0.0 d65ee2bdc556.w.hcaptcha.com
+0.0.0.0 cvhcs0.cdn-settings.appsflyersdk.com
+0.0.0.0 cvhcs0.conversions.appsflyersdk.com
+0.0.0.0 cvhcs0.dlsdk.appsflyersdk.com
 0.0.0.0 d67581f703714a82.threatcast.guardsquare.com
 0.0.0.0 dap.digitalgov.gov
 0.0.0.0 d.applovin.com
@@ -484,7 +484,6 @@
 0.0.0.0 data.sec.intl.miui.com
 0.0.0.0 data.sec.miui.com
 0.0.0.0 dcdn.veonadx.com
-0.0.0.0 dcfb3178d337.w.hcaptcha.com
 0.0.0.0 decide.mixpanel.com
 0.0.0.0 default.exp-tas.com
 0.0.0.0 default.tracking.miui.com
@@ -501,6 +500,7 @@
 0.0.0.0 displayads-formats.googleusercontent.com
 0.0.0.0 dit.whatsapp.net
 0.0.0.0 dls2s.appsflyer.com
+0.0.0.0 dlsdk.af-sdk.com
 0.0.0.0 dlsdk.appsflyersdk.com
 0.0.0.0 dmtracking2.alibaba.com
 0.0.0.0 dmtracking.alibaba.com
@@ -517,8 +517,6 @@
 0.0.0.0 d.xiaomi.com
 0.0.0.0 dynamic-report-api.appsflyersdk.com
 0.0.0.0 dz.mmstat.com
-0.0.0.0 e265f1b6d22d.w.hcaptcha.com
-0.0.0.0 e589d74375f8.w.hcaptcha.com
 0.0.0.0 e.ad.xiaomi.com
 0.0.0.0 ea.pstmrk.it
 0.0.0.0 edge.browser-fp.production.linktr.ee
@@ -527,6 +525,7 @@
 0.0.0.0 e.mi.com
 0.0.0.0 emi-cube.ad.xiaomi.com
 0.0.0.0 emq.xmpush.xiaomi.com
+0.0.0.0 ep1.adtrafficquality.google
 0.0.0.0 epss.alibaba-inc.com
 0.0.0.0 e.rankprompt.com
 0.0.0.0 errnewlogos.umeng.com
@@ -560,10 +559,10 @@
 0.0.0.0 extranet.eu-east-1.miui-l7-feedback.c7qiwffdmn.elb.xiaomi.com
 0.0.0.0 extranet.eu-east-1.miui-l7-feedback.fvlyh0lisv.elb.xiaomi.com
 0.0.0.0 facf31c1c8559131d653f3c5ad4ecc78.safeframe.googlesyndication.com
+0.0.0.0 faves.grow.me
 0.0.0.0 fcanr.tracking.miui.com
 0.0.0.0 fcmatch.google.com
 0.0.0.0 fcmatch.youtube.com
-0.0.0.0 fd5f4d330b8a.w.hcaptcha.com
 0.0.0.0 featureassets.org
 0.0.0.0 federatedcompute-pa.googleapis.com
 0.0.0.0 feedback.d.xiaomi.com
@@ -746,6 +745,7 @@
 0.0.0.0 js.driftt.com
 0.0.0.0 js.monitor.azure.com
 0.0.0.0 js-na1.hs-scripts.com
+0.0.0.0 js-na2.hs-scripts.com
 0.0.0.0 js.wpadmngr.com
 0.0.0.0 juicyads.com
 0.0.0.0 jupiter.intl.sys.miui.com
@@ -755,6 +755,7 @@
 0.0.0.0 launches.af-sdk.com
 0.0.0.0 launches.appsflyer.com
 0.0.0.0 learn.advertising.snapchat.com
+0.0.0.0 lensflare.vimeo.com
 0.0.0.0 lg.api.xmpush.xiaomi.com
 0.0.0.0 lg-bgp-misc.pandora.xiaomi.com
 0.0.0.0 linux2.googlerenewals.net
@@ -859,6 +860,7 @@
 0.0.0.0 mlog.search.xiaomi.net
 0.0.0.0 mob.api.xmpush.xiaomi.com
 0.0.0.0 mobile.events.data.microsoft.com
+0.0.0.0 mobile-image.useinsider.com
 0.0.0.0 mobile.useinsider.com
 0.0.0.0 mob.pandora.xiaomi.com
 0.0.0.0 mon.be.xiaomi.com
@@ -942,6 +944,7 @@
 0.0.0.0 oss.migc.g.mi.com
 0.0.0.0 ota.cdn.pandora.xiaomi.com
 0.0.0.0 ota.ptqy.gitv.tv
+0.0.0.0 otheve.beacon.qq.com
 0.0.0.0 otlp-http-production.shopifysvc.com
 0.0.0.0 ottl7-l2.pandora.xiaomi.com
 0.0.0.0 outcome-ssp.supersonicads.com
@@ -987,6 +990,7 @@
 0.0.0.0 piqo.app
 0.0.0.0 pi.reddit.com
 0.0.0.0 pixel.ad.intl.xiaomi.com
+0.0.0.0 pixel-cdn.default.com
 0.0.0.0 pixel-config.reddit.com
 0.0.0.0 pixel.facebook.com
 0.0.0.0 pixel.mathtag.com
