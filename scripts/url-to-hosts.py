@@ -21,22 +21,25 @@
 # always kept.
 
 import argparse
-import functools
 import json
 import locale
-import os
 import re
 import stat
 import sys
+from dataclasses import dataclass
 from datetime import datetime
+from pathlib import Path
 
-SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
-DEFAULT_JSON_FILE = os.path.join(SCRIPT_DIR, "blocked.json")
-INPUT_FILE = os.path.join(SCRIPT_DIR, "url-list.txt")
-OUTPUT_FILE = os.path.join(SCRIPT_DIR, "..", "blocklists", "personal.txt")
+SCRIPT_DIR = Path(__file__).resolve().parent
+DEFAULT_JSON_FILE = SCRIPT_DIR / "blocked.json"
+INPUT_FILE = SCRIPT_DIR / "url-list.txt"
+OUTPUT_FILE = SCRIPT_DIR / ".." / "blocklists" / "personal.txt"
 
 SECTION_MARKER = "#============ Blocked JSON ============"
 SECTION_HEADER_RE = re.compile(r"^#=+\s")
+SECTION_PREFIX_RE = re.compile(r"^#=+\s*")
+SECTION_SUFFIX_RE = re.compile(r"\s*=*$")
+SEPARATOR_RE = re.compile(r"^-+$")
 
 # Any *subdomain* of these bases is dropped everywhere; the base itself is
 # kept. Both are hosts that publish random machine-generated subdomains that
@@ -47,10 +50,10 @@ SKIP_SUBDOMAIN_BASES = [
     "rekhtadictionary.com",
     "rekhta.pc.cdn.bitgravity.com",
     "rekhtastaticcdn.pc.cdn.bitgravity.com",
-    "m.stripe.com", 
-    "counter.dev", 
+    "m.stripe.com",
+    "counter.dev",
     "app.ahrefs.com",
-    "w.hcaptcha.com"
+    "w.hcaptcha.com",
 ]
 
 # Bare domain: labels of alnum/hyphen, no leading/trailing hyphen per label.
@@ -60,12 +63,19 @@ DOMAIN_RE = re.compile(
 )
 SCHEME_RE = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*://")
 URL_SPLIT_RE = re.compile(r"[/?#:].*")
-DOMAIN_FIELD_RE = re.compile(r'"domain"\s*:\s*"([^"]+)"')
 
 RED = "\033[0;31m"
 GREEN = "\033[0;32m"
 YELLOW = "\033[1;33m"
 NC = "\033[0m"
+
+
+@dataclass(slots=True)
+class ExtractionStats:
+    total: int
+    unique: int
+    duplicates: int
+    skipped: int
 
 
 def print_status(color, *args):
@@ -81,54 +91,51 @@ def print_error(*args):
     print_status(RED, *args)
 
 
-def load_skip_bases(extra_bases, verbose):
-    """Built-in plus user-supplied base domains, lowercased and cleaned."""
-    bases = set()
-    for base in list(SKIP_SUBDOMAIN_BASES) + list(extra_bases):
-        base = base.strip().lower()
-        if base and not base.startswith("#"):
-            bases.add(base)
-    if verbose and bases:
+def load_skip_bases(extra_bases: list[str], verbose: bool) -> tuple[str, ...]:
+    """Built-in plus user-supplied base domains, returned as dot suffixes."""
+    bases = {
+        base.strip().lower()
+        for base in (*SKIP_SUBDOMAIN_BASES, *extra_bases)
+        if base.strip() and not base.strip().startswith("#")
+    }
+    suffixes = tuple(f".{base}" for base in sorted(bases))
+    if verbose and suffixes:
         print_status(YELLOW, "Skipping subdomains of:")
-        for base in sorted(bases):
-            print(f"  *.{base}", file=sys.stderr)
-    return bases
+        for suffix in suffixes:
+            print(f"  *{suffix}", file=sys.stderr)
+    return suffixes
 
 
-def is_skipped(domain, skip_bases):
+def is_skipped(lower_domain: str, skip_suffixes: tuple[str, ...]) -> bool:
     """True if domain is a strict subdomain of any skip base."""
-    domain = domain.lower()
-    for base in skip_bases:
-        if domain.endswith("." + base):
-            return True
-    return False
+    return lower_domain.endswith(skip_suffixes)
 
 
-def replace_file(temp_path, dest_path):
+def replace_file(temp_path: Path, dest_path: Path) -> None:
     """Move temp_path over dest_path, preserving the destination's mode."""
     try:
-        mode = stat.S_IMODE(os.stat(dest_path).st_mode)
-        os.chmod(temp_path, mode)
+        mode = stat.S_IMODE(dest_path.stat().st_mode)
+        temp_path.chmod(mode)
     except OSError:
         pass
-    os.replace(temp_path, dest_path)
+    temp_path.replace(dest_path)
 
 
-def file_exists_nonempty(path):
-    return os.path.isfile(path) and os.path.getsize(path) > 0
+def file_exists_nonempty(path: Path) -> bool:
+    return path.is_file() and path.stat().st_size > 0
 
 
-def gnu_sorted(iterable):
+def gnu_sorted(iterable) -> list[str]:
     """Sort like GNU sort: locale collation under the current environment."""
     locale.setlocale(locale.LC_ALL, "")
-    return sorted(iterable, key=functools.cmp_to_key(locale.strcoll))
+    return sorted(iterable, key=locale.strxfrm)
 
 
-def validate_input(json_file, have_json):
+def validate_input(json_file: Path, have_json: bool) -> None:
     """blocked.json is optional; url-list.txt is only required when the
     JSON cannot supply domains either."""
     if not file_exists_nonempty(json_file):
-        if not os.path.exists(json_file):
+        if not json_file.exists():
             print_warn(f"blocked.json not found ({json_file}), "
                        "continuing with url-list.txt only")
         else:
@@ -145,7 +152,10 @@ def validate_input(json_file, have_json):
             sys.exit(1)
 
 
-def extract_json_domains(json_file, skip_bases, verbose):
+def extract_json_domains(
+    json_file: Path,
+    skip_suffixes: tuple[str, ...],
+) -> tuple[list[str], ExtractionStats | None]:
     """Extract unique, valid domains from blocked.json.
 
     Returns (domains, stats) where domains is a sorted list. On failure the
@@ -157,29 +167,33 @@ def extract_json_domains(json_file, skip_bases, verbose):
     print_warn(f"Extracting domains from {json_file}...")
 
     try:
-        with open(json_file, "r", encoding="utf-8", errors="replace") as f:
+        with json_file.open("r", encoding="utf-8", errors="replace") as f:
             data = json.load(f)
-        raw_domains = [item["domain"] for item in data.get("items", [])
-                       if isinstance(item, dict)
-                       and isinstance(item.get("domain"), str)]
     except (OSError, ValueError):
         print_warn(f"Warning: could not parse {json_file}, "
                    "continuing with url-list.txt only")
         return [], None
 
-    total = len(raw_domains)
-    ordered = {}
+    total = 0
     skipped = 0
-    for domain in raw_domains:
+    ordered: dict[str, str] = {}
+
+    for item in data.get("items", []):
+        if not isinstance(item, dict):
+            continue
+        domain = item.get("domain")
+        if not isinstance(domain, str):
+            continue
+
+        total += 1
         domain = domain.strip()
         key = domain.lower()
-        if not DOMAIN_RE.match(domain):
+        if not DOMAIN_RE.fullmatch(domain):
             continue
-        if is_skipped(key, skip_bases):
+        if is_skipped(key, skip_suffixes):
             skipped += 1
             continue
-        if key not in ordered:
-            ordered[key] = domain
+        ordered.setdefault(key, domain)
 
     domains = list(ordered.values())
     unique = len(domains)
@@ -195,19 +209,23 @@ def extract_json_domains(json_file, skip_bases, verbose):
                  "dropped")
     # First-seen order, like the awk pass: sort -u is only applied when the
     # fresh domains are unioned with a non-empty old section.
-    return list(domains), {"total": total, "unique": unique,
-                           "duplicates": duplicates, "skipped": skipped}
+    return domains, ExtractionStats(
+        total=total,
+        unique=unique,
+        duplicates=duplicates,
+        skipped=skipped,
+    )
 
 
-def read_blocked_json_section(path):
+def read_blocked_json_section(path: Path) -> list[str]:
     """Domains from the previous "Blocked JSON" section of url-list.txt."""
-    domains = []
+    domains: list[str] = []
     if not file_exists_nonempty(path):
         return domains
     grab = False
-    with open(path, "r", encoding="utf-8", errors="replace") as f:
+    with path.open("r", encoding="utf-8", errors="replace") as f:
         for line in f:
-            line = line.rstrip("\n")
+            line = line.rstrip("\r\n")
             if line == SECTION_MARKER:
                 grab = True
                 continue
@@ -220,7 +238,7 @@ def read_blocked_json_section(path):
     return domains
 
 
-def merge_into_url_list(json_domains, verbose):
+def merge_into_url_list(json_domains: list[str], verbose: bool) -> None:
     """Union the fresh extraction with the previous "Blocked JSON" section
     so domains survive re-runs even after leaving the JSON."""
     if not json_domains:
@@ -242,12 +260,12 @@ def merge_into_url_list(json_domains, verbose):
         union = json_domains
 
     # Rewrite url-list.txt without the old section, then append the union.
-    lines = []
+    lines: list[str] = []
     if file_exists_nonempty(INPUT_FILE):
         skip = False
-        with open(INPUT_FILE, "r", encoding="utf-8", errors="replace") as f:
+        with INPUT_FILE.open("r", encoding="utf-8", errors="replace") as f:
             for line in f:
-                line = line.rstrip("\n")
+                line = line.rstrip("\r\n")
                 if line == SECTION_MARKER:
                     skip = True
                     continue
@@ -257,20 +275,17 @@ def merge_into_url_list(json_domains, verbose):
                     continue
                 lines.append(line)
 
-    tmp = INPUT_FILE + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        for line in lines:
-            f.write(line + "\n")
-        f.write(SECTION_MARKER + "\n")
-        for domain in union:
-            f.write(domain + "\n")
+    tmp = INPUT_FILE.with_name(INPUT_FILE.name + ".tmp")
+    output_lines = [*lines, SECTION_MARKER, *union]
+    tmp.write_text("".join(f"{line}\n" for line in output_lines),
+                   encoding="utf-8")
 
     replace_file(tmp, INPUT_FILE)
     print_status(GREEN, f"Updated source list with {len(union)} domains "
                         f"in the Blocked JSON section: {INPUT_FILE}")
 
 
-def normalize_domain(line):
+def normalize_domain(line: str) -> str:
     """Normalize a URL to a bare domain:
     https://sub.host.tld/path?a=b#anchor:8080 -> sub.host.tld"""
     line = SCHEME_RE.sub("", line)
@@ -278,19 +293,27 @@ def normalize_domain(line):
     return line.rstrip(".")                # trailing dot
 
 
-def deduplicate_list(skip_bases, show_stats, verbose):
+def deduplicate_list(
+    skip_suffixes: tuple[str, ...],
+    show_stats: bool,
+    verbose: bool,
+) -> list[str]:
     """Normalize URLs, drop skipped subdomains and invalid entries,
-    deduplicate globally and case-insensitively."""
+    deduplicate globally and case-insensitively.
+
+    Rewrites url-list.txt and returns the unique domains for hosts output.
+    """
     if not file_exists_nonempty(INPUT_FILE):
-        return
+        return []
 
     print_warn(f"Deduplicating {INPUT_FILE}...")
 
     removed = 0
     skipped_removed = 0
     invalid_removed = 0
-    cleaned = []
-    seen = set()
+    cleaned: list[str] = []
+    domains: list[str] = []
+    seen: set[str] = set()
 
     section = "(top)"
     section_original = 0
@@ -304,17 +327,16 @@ def deduplicate_list(skip_bases, show_stats, verbose):
                   f"Removed: {section_original - section_unique}",
                   file=sys.stderr)
 
-    with open(INPUT_FILE, "r", encoding="utf-8", errors="replace") as f:
+    with INPUT_FILE.open("r", encoding="utf-8", errors="replace") as f:
         for raw in f:
-            line = raw.rstrip("\n")
+            line = raw.rstrip("\r\n")
 
             # Section headers are kept verbatim; their title is extracted
             # for per-section statistics.
             if SECTION_HEADER_RE.match(line):
                 flush_section_stats()
-                section = line
-                section = re.sub(r"^#=+\s*", "", section)
-                section = re.sub(r"\s*=*$", "", section)
+                section = SECTION_PREFIX_RE.sub("", line)
+                section = SECTION_SUFFIX_RE.sub("", section)
                 section_original = 0
                 section_unique = 0
                 cleaned.append(line)
@@ -328,7 +350,7 @@ def deduplicate_list(skip_bases, show_stats, verbose):
                 continue
 
             # Markdown-style separators (---) would leak into the blocklist
-            if re.match(r"^-+$", line):
+            if SEPARATOR_RE.fullmatch(line):
                 continue
 
             section_original += 1
@@ -337,15 +359,17 @@ def deduplicate_list(skip_bases, show_stats, verbose):
             if not line:
                 continue
 
-            if not DOMAIN_RE.match(line):
+            if not DOMAIN_RE.fullmatch(line):
                 invalid_removed += 1
                 if verbose:
                     print(f"  Dropping invalid domain: {line}",
                           file=sys.stderr)
                 continue
 
+            key = line.lower()
+
             # Skipped subdomains are dropped from the list as well
-            if is_skipped(line, skip_bases):
+            if is_skipped(key, skip_suffixes):
                 skipped_removed += 1
                 if verbose:
                     print(f"  Skipping subdomain: {line}", file=sys.stderr)
@@ -353,7 +377,6 @@ def deduplicate_list(skip_bases, show_stats, verbose):
 
             # DNS is case insensitive: dedupe on the lowercased key, keep
             # the original spelling of the first occurrence
-            key = line.lower()
             if key in seen:
                 removed += 1
                 if verbose:
@@ -364,20 +387,18 @@ def deduplicate_list(skip_bases, show_stats, verbose):
             seen.add(key)
             section_unique += 1
             cleaned.append(line)
+            domains.append(line)
 
     flush_section_stats()
 
-    tmp = INPUT_FILE + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        for line in cleaned:
-            f.write(line + "\n")
+    tmp = INPUT_FILE.with_name(INPUT_FILE.name + ".tmp")
+    tmp.write_text("".join(f"{line}\n" for line in cleaned),
+                   encoding="utf-8")
     replace_file(tmp, INPUT_FILE)
     print_status(GREEN, "Updated source list with normalized, "
                         f"unique domains: {INPUT_FILE}")
 
-    unique_count = sum(
-        1 for line in cleaned if line.strip() and not line.startswith("#")
-    )
+    unique_count = len(domains)
 
     if unique_count == 0:
         print_error("Error: no valid domains found to generate a blocklist")
@@ -388,68 +409,50 @@ def deduplicate_list(skip_bases, show_stats, verbose):
                  f"{removed} duplicates removed, "
                  f"{skipped_removed} skipped subdomains dropped, "
                  f"{invalid_removed} invalid entries dropped")
+    return domains
 
 
-def generate_hosts_file():
-    output_dir = os.path.dirname(os.path.abspath(OUTPUT_FILE))
-    os.makedirs(output_dir, exist_ok=True)
+def generate_hosts_file(domains: list[str]) -> int:
+    output_path = OUTPUT_FILE.resolve()
+    output_path.parent.mkdir(parents=True, exist_ok=True)
 
     print_warn("Generating hosts file...")
 
     # Collate like GNU sort under the current locale so the output ordering
     # matches the previous bash implementation.
-    domains = gnu_sorted(
-        line.strip() for line in read_non_comment_lines(INPUT_FILE)
-    )
-    unique_count = len(domains)
+    sorted_domains = gnu_sorted(domains)
+    unique_count = len(sorted_domains)
     current_date = datetime.now().strftime("%d-%m-%Y")
 
-    tmp = OUTPUT_FILE + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        f.write("# Title: Personal Blocklist (Hosts Format)\n")
-        f.write("# Description: Domains blocked based on personal "
-                "preferences\n")
-        f.write(f"# Total unique domains: {unique_count}\n")
-        f.write(f"# Generated at: {current_date}\n")
-        f.write("#\n")
-        f.write("# Hosts file format: 0.0.0.0 example.com\n")
-        f.write("\n")
-        for domain in domains:
-            f.write(f"0.0.0.0 {domain}\n")
-
-    os.replace(tmp, OUTPUT_FILE)
+    tmp = output_path.with_name(output_path.name + ".tmp")
+    lines = [
+        "# Title: Personal Blocklist (Hosts Format)\n",
+        "# Description: Domains blocked based on personal preferences\n",
+        f"# Total unique domains: {unique_count}\n",
+        f"# Generated at: {current_date}\n",
+        "#\n",
+        "# Hosts file format: 0.0.0.0 example.com\n",
+        "\n",
+        *(f"0.0.0.0 {domain}\n" for domain in sorted_domains),
+    ]
+    tmp.write_text("".join(lines), encoding="utf-8")
+    tmp.replace(output_path)
 
     print_status(GREEN, f"Generated hosts file with {unique_count} "
                         "unique domains")
     print_status(GREEN, f"Output: {OUTPUT_FILE}")
+    return unique_count
 
 
-def read_non_comment_lines(path):
-    if not file_exists_nonempty(path):
-        return
-    with open(path, "r", encoding="utf-8", errors="replace") as f:
-        for line in f:
-            stripped = line.strip()
-            if stripped and not stripped.startswith("#"):
-                yield stripped
-
-
-def validate_output():
-    if not os.path.isfile(OUTPUT_FILE):
+def validate_output(unique_count: int) -> None:
+    if not OUTPUT_FILE.is_file() or unique_count <= 0:
         print_error("Error: Failed to generate output file")
         sys.exit(1)
 
-    with open(OUTPUT_FILE, "r", encoding="utf-8") as f:
-        for line in f:
-            if line.startswith("0.0.0.0 "):
-                print_status(GREEN, "Validation successful!")
-                return
-
-    print_error("Error: Output file does not contain valid hosts entries")
-    sys.exit(1)
+    print_status(GREEN, "Validation successful!")
 
 
-def parse_args(argv):
+def parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="url-to-hosts.py",
         description="Merges domains from blocked.json (optional) into "
@@ -475,11 +478,11 @@ def parse_args(argv):
     return parser.parse_args(argv)
 
 
-def main(argv=None):
+def main(argv: list[str] | None = None) -> None:
     args = parse_args(argv)
 
-    skip_bases = load_skip_bases(args.skip_base, args.verbose)
-    json_file = args.json
+    skip_suffixes = load_skip_bases(args.skip_base, args.verbose)
+    json_file = Path(args.json)
 
     print_status(GREEN, "Starting blocklist generation...")
 
@@ -488,12 +491,11 @@ def main(argv=None):
     have_json = file_exists_nonempty(json_file)
     validate_input(json_file, have_json)
 
-    json_domains, _stats = extract_json_domains(json_file, skip_bases,
-                                                args.verbose)
+    json_domains, _stats = extract_json_domains(json_file, skip_suffixes)
     merge_into_url_list(json_domains, args.verbose)
-    deduplicate_list(skip_bases, args.stats, args.verbose)
-    generate_hosts_file()
-    validate_output()
+    domains = deduplicate_list(skip_suffixes, args.stats, args.verbose)
+    unique_count = generate_hosts_file(domains)
+    validate_output(unique_count)
 
     print_status(GREEN, "Done! Blocklist is ready to deploy.")
 
