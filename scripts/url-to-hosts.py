@@ -1,24 +1,30 @@
 #!/usr/bin/env python3
-#
-# url-to-hosts.py - Merge blocked.json domains into url-list.txt and build
-#                   a hosts format blocklist
-#
-# Usage: url-to-hosts.py [options]
-#
-# Options:
-#   -j FILE   Path to blocked.json (default: ./blocked.json)
-#   -k BASE   Additional base domain whose subdomains are skipped (repeatable)
-#   -s        Show per-section deduplication statistics
-#   -v        Verbose mode (show duplicates being removed)
-#   -h        Show this help
-#
-# Pipeline: blocked.json (optional, unioned into the "Blocked JSON" section
-# of url-list.txt) + url-list.txt -> URL normalization + global dedup ->
-# blocklists/personal.txt (hosts format)
-#
-# blocked.json is optional: when it is absent, empty or unparsable the
-# script works with url-list.txt only. Domains already in url-list.txt are
-# always kept.
+"""Merge blocked domains into url-list.txt and build a hosts-format blocklist.
+
+Usage: url-to-hosts.py [options]
+
+Options:
+  -j FILE   Path to the AdGuard DNS blocked export (default: ./blocked.json)
+  -k BASE   Additional base domain whose subdomains are skipped (repeatable)
+  -s        Show per-section deduplication statistics
+  -v        Verbose mode (show duplicates being removed)
+  -h        Show this help
+
+Pipeline: blocked export (optional, unioned into the "Blocked JSON" section
+of url-list.txt) + url-list.txt -> URL normalization + global dedup ->
+blocklists/personal.txt (hosts format).
+
+Supported inputs for -j/--json (auto-detected):
+  * blocked.json from agdns blocked --format json, either the current wrapper
+    {"items": [{"domain": ...}], ...} or a bare list of query-log objects
+  * blocked-urls.txt from agdns blocked --url-only (one domain per line)
+  * legacy newline-delimited JSON objects ({"domain": ...} per line)
+
+The export is optional: when it is absent, empty or unparsable the script
+works with url-list.txt only. Domains already in url-list.txt are always kept.
+"""
+
+from __future__ import annotations
 
 import argparse
 import json
@@ -26,12 +32,14 @@ import locale
 import re
 import stat
 import sys
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 DEFAULT_JSON_FILE = SCRIPT_DIR / "blocked.json"
+DEFAULT_URLS_FILE = SCRIPT_DIR / "blocked-urls.txt"
 INPUT_FILE = SCRIPT_DIR / "url-list.txt"
 OUTPUT_FILE = SCRIPT_DIR / ".." / "blocklists" / "personal.txt"
 
@@ -44,7 +52,7 @@ SEPARATOR_RE = re.compile(r"^-+$")
 # Any *subdomain* of these bases is dropped everywhere; the base itself is
 # kept. Both are hosts that publish random machine-generated subdomains that
 # would otherwise add thousands of entries.
-SKIP_SUBDOMAIN_BASES = [
+SKIP_SUBDOMAIN_BASES = (
     "metric.gstatic.com",
     "fbcdn.net",
     "rekhtadictionary.com",
@@ -54,15 +62,17 @@ SKIP_SUBDOMAIN_BASES = [
     "counter.dev",
     "app.ahrefs.com",
     "w.hcaptcha.com",
-]
+)
 
 # Bare domain: labels of alnum/hyphen, no leading/trailing hyphen per label.
 DOMAIN_RE = re.compile(
-    r"^[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?"
-    r"(\.[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?)*$"
+    r"[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?"
+    r"(\.[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?)*"
 )
-SCHEME_RE = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*://")
+SCHEME_RE = re.compile(r"[a-zA-Z][a-zA-Z0-9+.-]*://")
 URL_SPLIT_RE = re.compile(r"[/?#:].*")
+# Any URL delimiter; absence means the line is already a bare domain.
+URL_DELIMITER_RE = re.compile(r"://|[/?#:]")
 
 RED = "\033[0;31m"
 GREEN = "\033[0;32m"
@@ -70,7 +80,7 @@ YELLOW = "\033[1;33m"
 NC = "\033[0m"
 
 
-@dataclass(slots=True)
+@dataclass(frozen=True, slots=True)
 class ExtractionStats:
     total: int
     unique: int
@@ -78,20 +88,21 @@ class ExtractionStats:
     skipped: int
 
 
-def print_status(color, *args):
+def print_status(color: str, *args: object) -> None:
+    """Print a timestamped status line to stdout."""
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     print(f"{color}[{now}]{NC} " + " ".join(str(a) for a in args))
 
 
-def print_warn(*args):
+def print_warn(*args: object) -> None:
     print_status(YELLOW, *args)
 
 
-def print_error(*args):
+def print_error(*args: object) -> None:
     print_status(RED, *args)
 
 
-def load_skip_bases(extra_bases: list[str], verbose: bool) -> tuple[str, ...]:
+def load_skip_bases(extra_bases: Iterable[str], verbose: bool) -> tuple[str, ...]:
     """Built-in plus user-supplied base domains, returned as dot suffixes."""
     bases = {
         base.strip().lower()
@@ -125,26 +136,124 @@ def file_exists_nonempty(path: Path) -> bool:
     return path.is_file() and path.stat().st_size > 0
 
 
-def gnu_sorted(iterable) -> list[str]:
+def gnu_sorted(iterable: Iterable[str]) -> list[str]:
     """Sort like GNU sort: locale collation under the current environment."""
     locale.setlocale(locale.LC_ALL, "")
     return sorted(iterable, key=locale.strxfrm)
 
 
+def normalize_domain(line: str) -> str:
+    """Normalize a URL to a bare domain:
+    https://sub.host.tld/path?a=b#anchor:8080 -> sub.host.tld"""
+    # Fast path: a bare domain has no URL delimiter and needs no splitting.
+    # This is the overwhelmingly common case in both the export and url-list.
+    if URL_DELIMITER_RE.search(line) is None:
+        return line.rstrip(".")
+    if SCHEME_RE.search(line):
+        line = SCHEME_RE.sub("", line)
+    line = URL_SPLIT_RE.sub("", line)  # path/query/fragment/port
+    return line.rstrip(".")  # trailing dot
+
+
+def valid_domain(domain: str) -> bool:
+    return bool(DOMAIN_RE.fullmatch(domain))
+
+
+def iter_domain_candidates(text: str) -> Iterator[str]:
+    """Yield domain strings from an agdns export without assuming its shape.
+
+    Handles standard JSON, newline-delimited JSON, and plain one-domain-per-line
+    text (``blocked-urls.txt``). A JSON object's ``items`` and ``stats``
+    members are searched so that both the wrapper metadata and the raw
+    query-log records are covered.
+    """
+    stripped = text.lstrip()
+    if not stripped:
+        return
+
+    if stripped.startswith(("{", "[")):
+        try:
+            yield from _iter_json_domains(json.loads(text))
+            return
+        except ValueError:
+            pass  # fall through to line-oriented parsing (NDJSON / plain text)
+
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith(("{", "[")):
+            try:
+                yield from _iter_json_domains(json.loads(line))
+            except ValueError:
+                continue
+        else:
+            yield line
+
+
+def _iter_json_domains(data: object) -> Iterator[str]:
+    """Walk a parsed JSON value and yield candidate domain strings."""
+    if isinstance(data, str):
+        yield data
+    elif isinstance(data, dict):
+        domain = data.get("domain")
+        if isinstance(domain, str):
+            yield domain
+        # `items` holds raw query-log objects (new + old agdns --format json)
+        # and `stats` holds /stats/domains entries from older versions. They
+        # are the common case, so iterate them directly rather than recursing.
+        for key in ("items", "stats"):
+            value = data.get(key)
+            if isinstance(value, list):
+                yield from _iter_record_list(value)
+    elif isinstance(data, list):
+        yield from _iter_record_list(data)
+
+
+def _iter_record_list(items: list[object]) -> Iterator[str]:
+    """Yield domain strings from a list of query-log records.
+
+    Each item may be a record object with a ``domain`` member, or a bare
+    domain string (e.g. a plain list of domains).
+    """
+    for item in items:
+        if isinstance(item, dict):
+            domain = item.get("domain")
+            if isinstance(domain, str):
+                yield domain
+        elif isinstance(item, str):
+            yield item
+
+
+def _record_count(data: object) -> int | None:
+    """Best-effort count of JSON query-log records, from a parsed value.
+
+    Uses the already-parsed object (no second parse) so the caller can read
+    the record count for its summary without re-decoding the whole export.
+    """
+    if isinstance(data, dict):
+        count = data.get("count")
+        if isinstance(count, int) and not isinstance(count, bool):
+            return count
+    elif isinstance(data, list):
+        return len(data)
+    return None
+
+
 def validate_input(json_file: Path, have_json: bool) -> None:
-    """blocked.json is optional; url-list.txt is only required when the
-    JSON cannot supply domains either."""
+    """blocked.json (or blocked-urls.txt) is optional; url-list.txt is only
+    required when the export cannot supply domains either."""
     if not file_exists_nonempty(json_file):
         if not json_file.exists():
-            print_warn(f"blocked.json not found ({json_file}), "
+            print_warn(f"blocked export not found ({json_file}), "
                        "continuing with url-list.txt only")
         else:
-            print_warn(f"blocked.json is empty ({json_file}), "
+            print_warn(f"blocked export is empty ({json_file}), "
                        "continuing with url-list.txt only")
 
     if not file_exists_nonempty(INPUT_FILE):
         if have_json:
-            print_warn(f"url-list.txt missing or empty, "
+            print_warn("url-list.txt missing or empty, "
                        f"a new list will be created at {INPUT_FILE}")
         else:
             print_error(f"Error: no input available: {json_file} is "
@@ -156,10 +265,11 @@ def extract_json_domains(
     json_file: Path,
     skip_suffixes: tuple[str, ...],
 ) -> tuple[list[str], ExtractionStats | None]:
-    """Extract unique, valid domains from blocked.json.
+    """Extract unique, valid domains from an agdns export.
 
-    Returns (domains, stats) where domains is a sorted list. On failure the
-    list is empty and the caller falls back to url-list.txt only.
+    Returns (domains, stats) where domains preserves first-seen order and is
+    lowercased for consistent dedup downstream. On failure the list is empty
+    and the caller falls back to url-list.txt only.
     """
     if not file_exists_nonempty(json_file):
         return [], None
@@ -167,42 +277,57 @@ def extract_json_domains(
     print_warn(f"Extracting domains from {json_file}...")
 
     try:
-        with json_file.open("r", encoding="utf-8", errors="replace") as f:
-            data = json.load(f)
-    except (OSError, ValueError):
-        print_warn(f"Warning: could not parse {json_file}, "
+        text = json_file.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        print_warn(f"Warning: could not read {json_file}, "
                    "continuing with url-list.txt only")
         return [], None
 
     total = 0
     skipped = 0
-    ordered: dict[str, str] = {}
+    ordered: dict[str, None] = {}
 
-    for item in data.get("items", []):
-        if not isinstance(item, dict):
-            continue
-        domain = item.get("domain")
-        if not isinstance(domain, str):
+    # Parse JSON once and reuse the parsed value for both domain extraction
+    # and the record count, avoiding a second full decode of the export.
+    stripped = text.lstrip()
+    parsed: object | None = None
+    if stripped.startswith(("{", "[")):
+        try:
+            parsed = json.loads(text)
+        except ValueError:
+            parsed = None
+
+    if parsed is not None:
+        candidates = _iter_json_domains(parsed)
+        counted = _record_count(parsed)
+    else:
+        candidates = iter_domain_candidates(text)
+        counted = None
+
+    for raw in candidates:
+        candidate = normalize_domain(raw.strip())
+        if not candidate or not valid_domain(candidate):
             continue
 
         total += 1
-        domain = domain.strip()
-        key = domain.lower()
-        if not DOMAIN_RE.fullmatch(domain):
-            continue
+        key = candidate.lower()
         if is_skipped(key, skip_suffixes):
             skipped += 1
             continue
-        ordered.setdefault(key, domain)
+        ordered.setdefault(key, None)
 
-    domains = list(ordered.values())
+    domains = list(ordered)
     unique = len(domains)
     if unique == 0:
         print_warn(f"No valid domains found in {json_file}, "
                    "continuing with url-list.txt only")
         return [], None
 
-    duplicates = total - unique - skipped
+    # For a JSON report with a `count` field (agdns --format json), report
+    # the record count rather than the number of domain strings walked.
+    if counted is not None:
+        total = max(counted, unique + skipped)
+    duplicates = max(0, total - unique - skipped)
     print_status(GREEN,
                  f"Extracted {total} entries, {unique} unique valid domains, "
                  f"{duplicates} duplicates and {skipped} skipped subdomains "
@@ -238,9 +363,9 @@ def read_blocked_json_section(path: Path) -> list[str]:
     return domains
 
 
-def merge_into_url_list(json_domains: list[str], verbose: bool) -> None:
+def merge_into_url_list(json_domains: list[str]) -> None:
     """Union the fresh extraction with the previous "Blocked JSON" section
-    so domains survive re-runs even after leaving the JSON."""
+    so domains survive re-runs even after leaving the export."""
     if not json_domains:
         return
 
@@ -253,9 +378,10 @@ def merge_into_url_list(json_domains: list[str], verbose: bool) -> None:
 
     # Case-insensitive dedup happens in the next pass, so a plain union of
     # both sets is enough here (sort -u); with nothing to union, the fresh
-    # domains are kept in JSON order like the bash cp fallback.
+    # domains are kept in export order like the bash cp fallback.
     if old_section:
-        union = gnu_sorted(set(old_section) | set(json_domains))
+        union = gnu_sorted({d.lower() for d in old_section}
+                           | set(json_domains))
     else:
         union = json_domains
 
@@ -264,8 +390,8 @@ def merge_into_url_list(json_domains: list[str], verbose: bool) -> None:
     if file_exists_nonempty(INPUT_FILE):
         skip = False
         with INPUT_FILE.open("r", encoding="utf-8", errors="replace") as f:
-            for line in f:
-                line = line.rstrip("\r\n")
+            for raw in f:
+                line = raw.rstrip("\r\n")
                 if line == SECTION_MARKER:
                     skip = True
                     continue
@@ -279,18 +405,9 @@ def merge_into_url_list(json_domains: list[str], verbose: bool) -> None:
     output_lines = [*lines, SECTION_MARKER, *union]
     tmp.write_text("".join(f"{line}\n" for line in output_lines),
                    encoding="utf-8")
-
     replace_file(tmp, INPUT_FILE)
     print_status(GREEN, f"Updated source list with {len(union)} domains "
                         f"in the Blocked JSON section: {INPUT_FILE}")
-
-
-def normalize_domain(line: str) -> str:
-    """Normalize a URL to a bare domain:
-    https://sub.host.tld/path?a=b#anchor:8080 -> sub.host.tld"""
-    line = SCHEME_RE.sub("", line)
-    line = URL_SPLIT_RE.sub("", line)      # path/query/fragment/port
-    return line.rstrip(".")                # trailing dot
 
 
 def deduplicate_list(
@@ -319,7 +436,7 @@ def deduplicate_list(
     section_original = 0
     section_unique = 0
 
-    def flush_section_stats():
+    def flush_section_stats() -> None:
         if show_stats:
             print(f"  Section: {section}\n"
                   f"    Original: {section_original}, "
@@ -346,11 +463,7 @@ def deduplicate_list(
                 continue
 
             line = line.strip()
-            if not line:
-                continue
-
-            # Markdown-style separators (---) would leak into the blocklist
-            if SEPARATOR_RE.fullmatch(line):
+            if not line or SEPARATOR_RE.fullmatch(line):
                 continue
 
             section_original += 1
@@ -359,7 +472,7 @@ def deduplicate_list(
             if not line:
                 continue
 
-            if not DOMAIN_RE.fullmatch(line):
+            if not valid_domain(line):
                 invalid_removed += 1
                 if verbose:
                     print(f"  Dropping invalid domain: {line}",
@@ -399,7 +512,6 @@ def deduplicate_list(
                         f"unique domains: {INPUT_FILE}")
 
     unique_count = len(domains)
-
     if unique_count == 0:
         print_error("Error: no valid domains found to generate a blocklist")
         sys.exit(1)
@@ -412,7 +524,7 @@ def deduplicate_list(
     return domains
 
 
-def generate_hosts_file(domains: list[str]) -> int:
+def generate_hosts_file(domains: Iterable[str]) -> int:
     output_path = OUTPUT_FILE.resolve()
     output_path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -452,7 +564,7 @@ def validate_output(unique_count: int) -> None:
     print_status(GREEN, "Validation successful!")
 
 
-def parse_args(argv: list[str] | None) -> argparse.Namespace:
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="url-to-hosts.py",
         description="Merges domains from blocked.json (optional) into "
@@ -465,8 +577,8 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     )
     parser.add_argument("-j", "--json", metavar="FILE",
                         default=DEFAULT_JSON_FILE,
-                        help=f"Path to blocked.json (default: "
-                             f"{DEFAULT_JSON_FILE})")
+                        help="Path to blocked.json or blocked-urls.txt "
+                             f"(default: {DEFAULT_JSON_FILE})")
     parser.add_argument("-k", "--skip-base", metavar="BASE",
                         action="append", default=[],
                         help="Additional base domain whose subdomains are "
@@ -483,16 +595,20 @@ def main(argv: list[str] | None = None) -> None:
 
     skip_suffixes = load_skip_bases(args.skip_base, args.verbose)
     json_file = Path(args.json)
+    default_urls = DEFAULT_JSON_FILE.with_name(DEFAULT_URLS_FILE.name)
+    if json_file == DEFAULT_JSON_FILE and not file_exists_nonempty(json_file):
+        if file_exists_nonempty(default_urls):
+            json_file = default_urls
 
     print_status(GREEN, "Starting blocklist generation...")
 
-    # Whether the JSON can contribute domains decides how strict the
+    # Whether the export can contribute domains decides how strict the
     # input validation needs to be.
     have_json = file_exists_nonempty(json_file)
     validate_input(json_file, have_json)
 
     json_domains, _stats = extract_json_domains(json_file, skip_suffixes)
-    merge_into_url_list(json_domains, args.verbose)
+    merge_into_url_list(json_domains)
     domains = deduplicate_list(skip_suffixes, args.stats, args.verbose)
     unique_count = generate_hosts_file(domains)
     validate_output(unique_count)
