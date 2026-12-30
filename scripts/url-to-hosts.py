@@ -17,7 +17,6 @@ blocklists/personal.txt (hosts format).
 Supported inputs for -j/--json (auto-detected):
   * blocked.json from agdns blocked --format json, either the current wrapper
     {"items": [{"domain": ...}], ...} or a bare list of query-log objects
-  * agdns --summary JSON, via "summary.by_domain" ({"domain": count, ...})
   * blocked-urls.txt from agdns blocked --url-only (one domain per line)
   * legacy newline-delimited JSON objects ({"domain": ...} per line)
 
@@ -164,9 +163,9 @@ def iter_domain_candidates(text: str) -> Iterator[str]:
     """Yield domain strings from an agdns export without assuming its shape.
 
     Handles standard JSON, newline-delimited JSON, and plain one-domain-per-line
-    text (``blocked-urls.txt``). A JSON object's ``items``, ``stats`` and
-    ``summary.by_domain``/``by_category``/``by_status`` members are searched so
-    that both the wrapper metadata and the raw query-log records are covered.
+    text (``blocked-urls.txt``). A JSON object's ``items`` and ``stats``
+    members are searched so that both the wrapper metadata and the raw
+    query-log records are covered.
     """
     stripped = text.lstrip()
     if not stripped:
@@ -207,15 +206,6 @@ def _iter_json_domains(data: object) -> Iterator[str]:
             value = data.get(key)
             if isinstance(value, list):
                 yield from _iter_record_list(value)
-        # `summary.by_domain` from agdns blocked --format json --summary.
-        # Only `by_domain` holds domains; `by_category`/`by_status` hold
-        # category/status names (e.g. "ads", "trackers") which are not
-        # domains and must not be added to the blocklist.
-        summary = data.get("summary")
-        if isinstance(summary, dict):
-            counts = summary.get("by_domain")
-            if isinstance(counts, dict):
-                yield from (name for name in counts if isinstance(name, str))
     elif isinstance(data, list):
         yield from _iter_record_list(data)
 
