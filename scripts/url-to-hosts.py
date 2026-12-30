@@ -208,12 +208,14 @@ def _iter_json_domains(data: object) -> Iterator[str]:
             if isinstance(value, list):
                 yield from _iter_record_list(value)
         # `summary.by_domain` from agdns blocked --format json --summary.
+        # Only `by_domain` holds domains; `by_category`/`by_status` hold
+        # category/status names (e.g. "ads", "trackers") which are not
+        # domains and must not be added to the blocklist.
         summary = data.get("summary")
         if isinstance(summary, dict):
-            for key in ("by_domain", "by_category", "by_status"):
-                counts = summary.get(key)
-                if isinstance(counts, dict):
-                    yield from (name for name in counts if isinstance(name, str))
+            counts = summary.get("by_domain")
+            if isinstance(counts, dict):
+                yield from (name for name in counts if isinstance(name, str))
     elif isinstance(data, list):
         yield from _iter_record_list(data)
 
