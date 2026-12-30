@@ -211,23 +211,26 @@ def _iter_json_domains(data: object) -> Iterator[str]:
 
 
 def _iter_record_list(items: list[object]) -> Iterator[str]:
-    """Yield ``domain`` strings from a list of query-log record objects."""
+    """Yield domain strings from a list of query-log records.
+
+    Each item may be a record object with a ``domain`` member, or a bare
+    domain string (e.g. a plain list of domains).
+    """
     for item in items:
         if isinstance(item, dict):
             domain = item.get("domain")
             if isinstance(domain, str):
                 yield domain
+        elif isinstance(item, str):
+            yield item
 
 
-def analyze_json_count(text: str) -> int | None:
-    """Best-effort count of JSON query-log records, for the extraction summary."""
-    stripped = text.lstrip()
-    if not stripped.startswith(("{", "[")):
-        return None
-    try:
-        data = json.loads(text)
-    except ValueError:
-        return None
+def _record_count(data: object) -> int | None:
+    """Best-effort count of JSON query-log records, from a parsed value.
+
+    Uses the already-parsed object (no second parse) so the caller can read
+    the record count for its summary without re-decoding the whole export.
+    """
     if isinstance(data, dict):
         count = data.get("count")
         if isinstance(count, int) and not isinstance(count, bool):
@@ -284,7 +287,24 @@ def extract_json_domains(
     skipped = 0
     ordered: dict[str, None] = {}
 
-    for raw in iter_domain_candidates(text):
+    # Parse JSON once and reuse the parsed value for both domain extraction
+    # and the record count, avoiding a second full decode of the export.
+    stripped = text.lstrip()
+    parsed: object | None = None
+    if stripped.startswith(("{", "[")):
+        try:
+            parsed = json.loads(text)
+        except ValueError:
+            parsed = None
+
+    if parsed is not None:
+        candidates = _iter_json_domains(parsed)
+        counted = _record_count(parsed)
+    else:
+        candidates = iter_domain_candidates(text)
+        counted = None
+
+    for raw in candidates:
         candidate = normalize_domain(raw.strip())
         if not candidate or not valid_domain(candidate):
             continue
@@ -305,7 +325,6 @@ def extract_json_domains(
 
     # For a JSON report with a `count` field (agdns --format json), report
     # the record count rather than the number of domain strings walked.
-    counted = analyze_json_count(text)
     if counted is not None:
         total = max(counted, unique + skipped)
     duplicates = max(0, total - unique - skipped)
